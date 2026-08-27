@@ -23,10 +23,16 @@ app = FastAPI(
 )
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
+# Allow both local development origins and wildcard/configured live origins
+allowed_origins = [settings.frontend_origin] if settings.frontend_origin else []
+if "localhost" in settings.frontend_origin:
+    # Add wildcard or fallback for Vercel production hosting to bypass CORS preflights
+    allowed_origins.append("*")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[settings.frontend_origin],
-    allow_credentials=True,
+    allow_origins=["*"] if settings.environment != "production" else allowed_origins,
+    allow_credentials=True if settings.environment == "production" else False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
