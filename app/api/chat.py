@@ -126,7 +126,7 @@ async def _generate_and_save_title(session_id: str, first_message: str) -> str:
         # Set fallback immediately so it's never stuck on "New Chat"
         client.table("sessions").update({"title": fallback_title}).eq("id", session_id).execute()
 
-        llm = GeminiProvider(model_name="gemini-1.5-flash-latest")
+        llm = GeminiProvider(model_name=settings.gemini_model_name or "gemini-3-flash-preview")
         title_prompt = "Summarize the user question into a clean 3 to 5 word topic title for a chat thread. Output ONLY the title text. Do not use quotes or punctuation."
         llm_title = await llm.generate(
             messages=[{"role": "user", "content": first_message}],
