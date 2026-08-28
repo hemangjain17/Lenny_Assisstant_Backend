@@ -96,21 +96,36 @@ def _save_artifact_if_present(session_id: str, message_id: str, full_text: str):
             logger.error(f"Failed to save artifact to DB: {retry_err}")
             return None
 
-def _save_retrieval_trace(session_id: str, message_id: str, query: str, chunks: list, strategy: str = "hybrid_rrf_cohere_mmr"):
-    """Persists retrieval trace and chunk selection metadata to Supabase DB."""
+def _save_retrieval_trace(
+    session_id: str,
+    message_id: str,
+    query: str,
+    chunks: list,
+    rewritten_query: str = None,
+    subqueries: list = None,
+    grounding_result: dict = None,
+    strategy: str = "hybrid_rrf_cohere_mmr",
+):
+    """Persists retrieval trace, chunk selection metadata, and grounding verification to Supabase DB."""
     if not message_id or not chunks:
         return
     try:
         chunk_ids = [c.get("id") for c in chunks if c.get("id")]
         client = get_supabase_client()
-        client.table("retrieval_traces").insert({
+        payload = {
             "session_id": session_id,
             "message_id": message_id,
             "original_query": query,
+            "rewritten_query": rewritten_query,
+            "subqueries": subqueries,
             "strategy": strategy,
             "candidate_count": len(chunks),
             "selected_chunks": chunk_ids,
-        }).execute()
+        }
+        if grounding_result:
+            payload["latencies"] = {"grounding_verification": grounding_result}
+            
+        client.table("retrieval_traces").insert(payload).execute()
         logger.info(f"Saved retrieval trace for message {message_id}")
     except Exception as e:
         logger.error(f"Failed to save retrieval trace: {e}")
@@ -229,10 +244,13 @@ async def chat(body: ChatRequest, background_tasks: BackgroundTasks):
             if assistant_msg_id:
                 if orchestrator.last_retrieved_chunks:
                     _save_retrieval_trace(
-                        body.session_id,
-                        assistant_msg_id,
-                        body.message,
-                        orchestrator.last_retrieved_chunks
+                        session_id=body.session_id,
+                        message_id=assistant_msg_id,
+                        query=body.message,
+                        chunks=orchestrator.last_retrieved_chunks,
+                        rewritten_query=orchestrator.rewritten_query,
+                        subqueries=orchestrator.subqueries,
+                        grounding_result=orchestrator.grounding_result,
                     )
                 _save_artifact_if_present(body.session_id, assistant_msg_id, full_text)
             

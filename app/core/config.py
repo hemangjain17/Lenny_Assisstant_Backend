@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     ollama_cloud_base_url: str = ""
     ollama_cloud_model_name: str = ModelNames.OLLAMA
 
+    ollama_local_base_url: str = "http://localhost:11434"
+    ollama_local_model_name: str = "llama3.1"
+
     reranker_enabled: bool = True
     reranker_provider: str = "cohere"
     reranker_model_name: str = ModelNames.RERANKER

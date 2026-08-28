@@ -6,7 +6,8 @@ Uses lightweight Gemini call with a small prompt.
 import json
 import logging
 from enum import Enum
-from typing import Dict
+from pathlib import Path
+from typing import Dict, List, Optional
 
 import httpx
 
@@ -27,40 +28,66 @@ class QueryType(str, Enum):
     CHITCHAT = "chitchat"    # Greeting / off-topic, no retrieval needed
 
 
-CLASSIFICATION_SYSTEM = """
-You are a query router for a podcast knowledge base assistant.
-Classify the user query into ONE of these types and return ONLY valid JSON:
-
-- simple: direct factual question about what a guest said
-- complex: comparison across multiple guests, synthesis, or strategic analysis
-- artifact: request for a structured output like an essay, Ship 30 for 30, newsletter, table, report, or plan
-- chitchat: greeting, thanks, off-topic, or query that doesn't need podcast knowledge
-
-Note: If the user asks to write, create, generate, or turn content into an essay, Ship 30, newsletter, table, report, or document, you MUST classify it as "artifact".
-
-Response format (JSON only, no markdown):
-{"type": "<type>", "confidence": 0.0-1.0, "reason": "<one sentence>"}
-"""
+# Load the classifier prompt from the prompts folder
+PROMPT_PATH = Path(__file__).parent / "prompts" / "query_classifier.md"
+CLASSIFICATION_SYSTEM = (
+    PROMPT_PATH.read_text(encoding="utf-8")
+    if PROMPT_PATH.exists()
+    else "You are a query router for a podcast knowledge base assistant."
+)
 
 
-async def classify_query(query: str, model_name: str = None) -> Dict:
+def format_history(history: Optional[List[Dict]]) -> str:
+    """Formats conversation history for inclusion in prompts."""
+    if not history:
+        return "No conversation history."
+    formatted = []
+    for turn in history:
+        role = "User" if turn.get("role") == "user" else "Assistant"
+        content = turn.get("content", "").strip()
+        # Truncate content if it contains retrieved context blocks to avoid prompt bloat/noise
+        if "## Retrieved Context" in content:
+            content = content.split("## Retrieved Context")[0].strip() + "\n[Retrieved Context Omitted]"
+        if len(content) > 300:
+            content = content[:300] + "..."
+        formatted.append(f"{role}: {content}")
+    return "\n".join(formatted)
+
+
+async def classify_query(query: str, history: Optional[List[Dict]] = None, model_name: str = None) -> Dict:
     """
-    Returns a dict: { type: QueryType, confidence: float, reason: str }
+    Returns a dict: { type: QueryType, intent: str, requires_rag: bool, is_follow_up: bool, requires_multi_query: bool, requires_citations: bool, focused_guest: Optional[str], reason: str }
     Falls back to "complex" on API error.
     """
     classifier_model = model_name or settings.gemini_model_name
     url = GEMINI_URL.format(model=classifier_model, key=settings.gemini_api_key)
 
     if not settings.gemini_api_key:
-        return {"type": QueryType.COMPLEX, "confidence": 0.5, "reason": "No API key, defaulting to complex"}
-
-    body = {
-        "contents": [{"role": "user", "parts": [{"text": query}]}],
-        "systemInstruction": {"parts": [{"text": CLASSIFICATION_SYSTEM}]},
-        "generationConfig": {"temperature": 0.0, "maxOutputTokens": 128},
-    }
+        return {
+            "type": QueryType.COMPLEX,
+            "intent": "product_strategy",
+            "requires_rag": True,
+            "is_follow_up": False,
+            "requires_multi_query": True,
+            "requires_citations": True,
+            "focused_guest": None,
+            "reason": "No API key, defaulting to complex",
+        }
 
     try:
+        history_str = format_history(history)
+        system_instruction = CLASSIFICATION_SYSTEM.replace("{query}", query).replace("{history_context}", history_str)
+
+        body = {
+            "contents": [{"role": "user", "parts": [{"text": query}]}],
+            "systemInstruction": {"parts": [{"text": system_instruction}]},
+            "generationConfig": {
+                "temperature": 0.0,
+                "maxOutputTokens": 256,
+                "responseMimeType": "application/json"
+            },
+        }
+
         async with httpx.AsyncClient(timeout=15.0) as client:
             r = await client.post(url, json=body)
             r.raise_for_status()
@@ -70,4 +97,13 @@ async def classify_query(query: str, model_name: str = None) -> Dict:
         return result
     except Exception as e:
         logger.warning(f"Query classification failed: {e}. Defaulting to complex.")
-        return {"type": QueryType.COMPLEX, "confidence": 0.5, "reason": "Classification failed"}
+        return {
+            "type": QueryType.COMPLEX,
+            "intent": "product_strategy",
+            "requires_rag": True,
+            "is_follow_up": False,
+            "requires_multi_query": True,
+            "requires_citations": True,
+            "focused_guest": None,
+            "reason": f"Classification failed: {e}",
+        }

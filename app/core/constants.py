@@ -16,6 +16,7 @@ class GlobalVariables:
 
     # Retrieval Pipeline Defaults (Expanded for higher context density & coverage)
     VECTOR_TOP_K = 35
+    
     LEXICAL_TOP_K = 35
     FUSION_TOP_K = 40
     RERANK_TOP_K = 20

@@ -111,25 +111,41 @@ class Retriever:
 
         logger.info(f"Pre-fusion: {len(vector_results)} vector + {len(lexical_results)} lexical")
 
-        # 3. RRF fusion
-        fused = reciprocal_rank_fusion(
-            [vector_results, lexical_results],
-            top_k=settings.fusion_top_k,
-        )
+        # --- COMMENTED OUT TO DIRECTLY SERVE COMBINED VECTOR & LEXICAL RESULTS ---
+        # # 3. RRF fusion
+        # fused = reciprocal_rank_fusion(
+        #     [vector_results, lexical_results],
+        #     top_k=settings.fusion_top_k,
+        # )
+        #
+        # # 4. Optional reranking
+        # fused = await self.reranker.rerank(query, fused, top_k=settings.rerank_top_k)
+        #
+        # # 5. Context expansion (if chunk is small)
+        # expanded = await self.expander.expand_parent_context(fused)
+        #
+        # # 6. MMR diversity reranking
+        # final_chunks = mmr_rerank(
+        #     candidates=expanded,
+        #     query_embedding=query_embedding,
+        #     top_k=settings.final_context_chunks,
+        #     lambda_mult=0.6,
+        # )
 
-        # 4. Optional reranking
-        fused = await self.reranker.rerank(query, fused, top_k=settings.rerank_top_k)
+        # --- DIRECT RETRIEVAL WORKFLOW ---
+        # Merge vector and lexical candidates directly
+        merged_candidates = []
+        seen_ids = set()
+        
+        # Combine vector results first, then lexical results
+        for item in vector_results + lexical_results:
+            if item.get("id") and item["id"] not in seen_ids:
+                merged_candidates.append(item)
+                seen_ids.add(item["id"])
 
-        # 5. Context expansion (if chunk is small)
-        expanded = await self.expander.expand_parent_context(fused)
-
-        # 6. MMR diversity reranking
-        final_chunks = mmr_rerank(
-            candidates=expanded,
-            query_embedding=query_embedding,
-            top_k=settings.final_context_chunks,
-            lambda_mult=0.6,
-        )
+        # Slice to final chunk count limit and apply context parent expansion directly
+        direct_sliced = merged_candidates[:settings.final_context_chunks]
+        final_chunks = await self.expander.expand_parent_context(direct_sliced)
 
         # Strip raw embeddings from output (large, not needed by LLM)
         for chunk in final_chunks:
@@ -141,7 +157,7 @@ class Retriever:
             "sources": {
                 "vector_count": len(vector_results),
                 "lexical_count": len(lexical_results),
-                "fused_count": len(fused),
+                "fused_count": len(merged_candidates),
                 "final_count": len(final_chunks),
             },
         }
